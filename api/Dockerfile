@@ -1,10 +1,10 @@
-FROM oven/bun:alpine AS builder
+FROM oven/bun:1.4.5-alpine AS builder
 WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --production --frozen-lockfile
 
-RUN addgroup -S app && adduser -S app -G app
+RUN apk upgrade --no-cache && addgroup -S app && adduser -S app -G app
 RUN chown app:app /app
 USER app
 
