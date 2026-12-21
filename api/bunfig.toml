@@ -2,3 +2,19 @@
 registry = "https://registry.npmjs.org"
 minimumReleaseAge = 259200
 minimumReleaseAgeExcludes = ["utilbee"]
+
+[lint.rules]
+"strict" = "error"
+"no-var" = "error"
+"array-callback-return" = "error"
+"yoda" = "error"
+"no-unused-vars" = ["error", { argsIgnorePattern = "^_", varsIgnorePattern = "^_", caughtErrorsIgnorePattern = "^_" }]
+"typescript/ban-ts-comment" = "off"
+
+[fmt]
+printWidth = 140
+tabWidth = 4
+semi = false
+singleQuote = true
+jsxSingleQuote = true
+trailingComma = "none"

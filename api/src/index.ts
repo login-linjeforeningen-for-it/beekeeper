@@ -1,7 +1,5 @@
 import cors from '@fastify/cors'
 import Fastify from 'fastify'
-import fs from 'fs'
-import path from 'path'
 import apiRoutes from './routes.ts'
 import { installJsonConsoleLogger, log } from './utils/logs/jsonLogger.ts'
 
@@ -37,7 +35,7 @@ const fastify = Fastify({
     }
 })
 
-fastify.decorate('favicon', fs.readFileSync(path.join(process.cwd(), 'public', 'favicon.ico')))
+fastify.decorate('favicon', await Bun.file('public/favicon.ico').bytes())
 
 fastify.register(apiRoutes, { prefix: '/api' })
 fastify.register(cors, {
