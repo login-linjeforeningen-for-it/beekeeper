@@ -15,14 +15,14 @@ const fastify = Fastify({
         base: {
             service: 'beekeeper_api',
             runtime: 'api',
-            environment: process.env.NODE_ENV ?? 'development',
+            environment: process.env.NODE_ENV ?? 'development'
         },
         redact: {
             paths: [
                 'req.headers.authorization',
                 'req.headers.cookie',
                 'req.headers.x-auth-request-access-token',
-                'req.headers.x-auth-request-token',
+                'req.headers.x-auth-request-token'
             ],
             censor: '[REDACTED]'
         },
@@ -51,7 +51,7 @@ async function start() {
         await fastify.listen({ port, host: '0.0.0.0' })
         log('info', 'Beekeeper API started', {
             event: 'api.started',
-            port,
+            port
         })
     } catch (err) {
         fastify.log.error(err)

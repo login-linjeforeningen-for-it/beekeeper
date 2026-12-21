@@ -14,10 +14,6 @@ export function getVersion(_: FastifyRequest, res: FastifyReply) {
     return res.send(config.version)
 }
 
-export async function getFavicon(
-    this: FastifyInstance,
-    _req: FastifyRequest,
-    res: FastifyReply
-) {
+export async function getFavicon(this: FastifyInstance, _req: FastifyRequest, res: FastifyReply) {
     res.type('image/x-icon').send(this.favicon)
 }

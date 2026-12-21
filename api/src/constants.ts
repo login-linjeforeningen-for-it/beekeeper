@@ -1,17 +1,11 @@
-const requiredEnvironmentVariables = [
-    'BASE_URL'
-]
+const requiredEnvironmentVariables = ['BASE_URL']
 
-const missingVariables = requiredEnvironmentVariables.filter(
-    (key) => !process.env[key]
-)
+const missingVariables = requiredEnvironmentVariables.filter((key) => !process.env[key])
 
 if (missingVariables.length > 0) {
     throw new Error(
         'Missing essential environment variables:\n' +
-        missingVariables
-            .map((key) => `${key}: ${process.env[key] || 'undefined'}`)
-            .join('\n')
+            missingVariables.map((key) => `${key}: ${process.env[key] || 'undefined'}`).join('\n')
     )
 }
 

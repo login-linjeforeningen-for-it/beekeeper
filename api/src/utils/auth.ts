@@ -49,8 +49,8 @@ export async function checkToken(token: string): Promise<{ valid: boolean; userI
             return entry
         }
 
-        const data = await res.json() as Record<string, unknown>
-        const groups = Array.isArray(data.groups) ? data.groups as string[] : []
+        const data = (await res.json()) as Record<string, unknown>
+        const groups = Array.isArray(data.groups) ? (data.groups as string[]) : []
 
         if (!groups.includes('TekKom') && !groups.includes('queenbee')) {
             const entry = { valid: false, error: 'Unauthorized', expiresAt: Date.now() + NEGATIVE_CACHE_TTL }
@@ -62,7 +62,7 @@ export async function checkToken(token: string): Promise<{ valid: boolean; userI
             sub: data.sub as string,
             name: data.name as string,
             email: data.email as string,
-            groups,
+            groups
         }
         const entry = { valid: true, userInfo, expiresAt: Date.now() + CACHE_TTL }
         cacheSet(token, entry)
@@ -74,9 +74,7 @@ export async function checkToken(token: string): Promise<{ valid: boolean; userI
 
 export async function tokenWrapper(req: FastifyRequest, res: FastifyReply): Promise<{ valid: boolean; error?: string }> {
     const authHeader = req.headers['authorization']
-    const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-        ? authHeader.slice(7)
-        : null
+    const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
 
     if (!token) {
         return { valid: false, error: 'Missing or invalid Authorization header' }
@@ -93,4 +91,3 @@ export async function tokenWrapper(req: FastifyRequest, res: FastifyReply): Prom
         return { valid: false, error: 'Internal server error' }
     }
 }
-
