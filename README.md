@@ -17,7 +17,7 @@
 
 ---
 
-BeeKeeper is a token-validation API for Login, used by QueenBee. It validates Authentik access tokens.
+BeeKeeper collects data about our servers for the Platform pages in QueenBee. It holds the keys to SigNoz, Proxmox, the cluster, Authentik and GitHub, so QueenBee never sees them. It only reads, except that it can start a database backup.
 
 ## Endpoints
 
@@ -26,9 +26,10 @@ BeeKeeper is a token-validation API for Login, used by QueenBee. It validates Au
 | `GET`  | `/api/`         | Lists the registered routes                         |
 | `GET`  | `/api/health`   | Liveness/readiness probe                            |
 | `GET`  | `/api/version`  | Version from `package.json`                         |
-| `GET`  | `/api/token`    | Validates a bearer token against Authentik          |
+| `GET`  | `/api/platform/:kind` | Data for one Platform page, see `api/src/handlers/platform.ts` |
+| `POST` | `/api/platform/databases/:id/backup` | Starts a backup |
 
-Token validation requires the caller to be in the `TekKom` or `queenbee` group.
+`/api/platform` needs an access token that was made for QueenBee and belongs to someone in the `TekKom` group. A source without a key answers 501, and QueenBee shows "Not connected yet".
 
 ## Getting Started
 
@@ -53,10 +54,21 @@ All variables go in the root `.env` file.
 | Name               | Default      | Notes                                              |
 |--------------------|--------------|----------------------------------------------------|
 | `BASE_URL`         |              | Base URL for your Authentik instance               |
+| `QUEENBEE_CLIENT_ID` |            | Same value as `AUTHENTIK_CLIENT_ID` in QueenBee    |
+| `SIGNOZ_URL`       |              | SigNoz without the login page in front             |
+| `SIGNOZ_API_KEY`   |              | Key of a SigNoz service account with the role Viewer |
+| `PROXMOX_URL`      |              | For example `https://10.10.0.12:8006`              |
+| `PROXMOX_TOKEN`    |              | `user@realm!name=secret`, role `PVEAuditor` on `/` |
+| `PROXMOX_CA`       |              | Path to the Proxmox root certificate               |
+| `KUBERNETES_URL`   |              | Kubernetes API, or a local `kubectl proxy`         |
+| `KUBERNETES_CA`    |              | Path to the cluster certificate, not needed locally |
+| `AUTHENTIK_READ_TOKEN` |          | Authentik token that can view users, tokens, devices and events |
+| `GITHUB_READ_TOKEN` |             | GitHub token that can read secret scanning alerts  |
 
 ## Project Structure
 
-- `api/src/handlers/` - HTTP handlers (login, system)
+- `api/src/handlers/` - HTTP handlers (platform, system)
+- `api/src/sources/` - one file per system Beekeeper reads from
 - `api/src/routes.ts` - Route registration
 - `api/src/constants.ts` - Configuration and environment variable loading
-- `api/src/utils/auth.ts` - Authentik token validation and caching
+- `api/src/utils/auth.ts` - Lets in TekKom through QueenBee only

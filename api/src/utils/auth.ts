@@ -1,93 +1,42 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import config from '#constants'
 
-const { USERINFO_URL } = config
-
-type UserInfo = {
-    sub: string
-    name: string
-    email: string
-    groups: string[]
-}
-
-declare module 'fastify' {
-    interface FastifyRequest {
-        user?: UserInfo
-    }
-}
-
 const MAX_CACHE_SIZE = 500
 const CACHE_TTL = 60_000
-const NEGATIVE_CACHE_TTL = 10_000
 
-type CacheEntry = { valid: boolean; userInfo?: UserInfo; expiresAt: number }
-const tokenCache = new Map<string, CacheEntry>()
+const allowed = new Map<string, number>()
 
-function cacheSet(token: string, entry: CacheEntry) {
-    if (tokenCache.has(token)) tokenCache.delete(token)
-    if (tokenCache.size >= MAX_CACHE_SIZE) {
-        const oldest = tokenCache.keys().next().value
-        if (oldest !== undefined) tokenCache.delete(oldest)
-    }
-    tokenCache.set(token, entry)
-}
-
-export async function checkToken(token: string): Promise<{ valid: boolean; userInfo?: UserInfo; error?: string }> {
-    const cached = tokenCache.get(token)
-    if (cached && cached.expiresAt > Date.now()) {
-        return cached
-    }
-
+function isForQueenBee(token: string) {
     try {
-        const res = await fetch(USERINFO_URL, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-
-        if (!res.ok) {
-            const entry = { valid: false, error: 'Unauthorized', expiresAt: Date.now() + NEGATIVE_CACHE_TTL }
-            cacheSet(token, entry)
-            return entry
-        }
-
-        const data = (await res.json()) as Record<string, unknown>
-        const groups = Array.isArray(data.groups) ? (data.groups as string[]) : []
-
-        if (!groups.includes('TekKom') && !groups.includes('queenbee')) {
-            const entry = { valid: false, error: 'Unauthorized', expiresAt: Date.now() + NEGATIVE_CACHE_TTL }
-            cacheSet(token, entry)
-            return entry
-        }
-
-        const userInfo: UserInfo = {
-            sub: data.sub as string,
-            name: data.name as string,
-            email: data.email as string,
-            groups
-        }
-        const entry = { valid: true, userInfo, expiresAt: Date.now() + CACHE_TTL }
-        cacheSet(token, entry)
-        return entry
+        const { aud } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+        return [aud].flat().includes(config.QUEENBEE_CLIENT_ID)
     } catch {
-        return { valid: false, error: 'Internal server error' }
+        return false
     }
 }
 
-export async function tokenWrapper(req: FastifyRequest, res: FastifyReply): Promise<{ valid: boolean; error?: string }> {
-    const authHeader = req.headers['authorization']
-    const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
+async function isTekKom(token: string) {
+    const response = await fetch(config.USERINFO_URL, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(3000)
+    })
+    if (!response.ok) return false
+    const { groups } = (await response.json()) as { groups?: unknown }
+    return Array.isArray(groups) && groups.includes('TekKom')
+}
 
-    if (!token) {
-        return { valid: false, error: 'Missing or invalid Authorization header' }
-    }
+export async function requireTekKom(req: FastifyRequest, res: FastifyReply) {
+    const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+    if (!token || !isForQueenBee(token)) return res.status(401).send({ error: 'Unauthorized' })
+    if ((allowed.get(token) ?? 0) > Date.now()) return
 
     try {
-        const result = await checkToken(token)
-        if (!result.valid) {
-            return { valid: false, error: result.error }
-        }
-        return { valid: true }
-    } catch {
-        res.status(500)
-        return { valid: false, error: 'Internal server error' }
+        if (!(await isTekKom(token))) return res.status(403).send({ error: 'Only for TekKom' })
+    } catch (error) {
+        req.log.error(error)
+        return res.status(502).send({ error: 'Authentik did not answer' })
     }
+
+    if (allowed.size >= MAX_CACHE_SIZE) allowed.clear()
+    allowed.set(token, Date.now() + CACHE_TTL)
 }

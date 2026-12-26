@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 
-import { getToken } from './handlers/login.ts'
+import { getPlatform, postBackup } from './handlers/platform.ts'
 import { getHealth, getIndex, getVersion } from './handlers/system.ts'
+import type { TrafficQuery } from './sources/signoz.ts'
+import { requireTekKom } from './utils/auth.ts'
 
 export default async function apiRoutes(fastify: FastifyInstance) {
     // index
@@ -9,6 +11,6 @@ export default async function apiRoutes(fastify: FastifyInstance) {
     fastify.get('/health', { logLevel: 'silent' }, getHealth)
     fastify.get('/version', getVersion)
 
-    // token validation
-    fastify.get('/token', getToken)
+    fastify.get<{ Params: { kind: string }; Querystring: TrafficQuery }>('/platform/:kind', { preHandler: requireTekKom }, getPlatform)
+    fastify.post<{ Params: { id: string } }>('/platform/databases/:id/backup', { preHandler: requireTekKom }, postBackup)
 }
