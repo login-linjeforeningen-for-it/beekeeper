@@ -26,6 +26,7 @@ BeeKeeper collects data about our servers for the Platform pages in QueenBee. It
 | `GET`  | `/api/`         | Lists the registered routes                         |
 | `GET`  | `/api/health`   | Liveness/readiness probe                            |
 | `GET`  | `/api/version`  | Version from `package.json`                         |
+| `GET`  | `/api/status`   | Uptime of the public hosts for the status page, no token |
 | `GET`  | `/api/platform/:kind` | Data for one Platform page, see `api/src/handlers/platform.ts` |
 | `POST` | `/api/platform/databases/:id/backup` | Starts a backup |
 

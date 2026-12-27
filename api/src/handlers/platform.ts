@@ -55,6 +55,16 @@ export async function getPlatform(req: Get, res: FastifyReply) {
     }
 }
 
+export async function getStatus(req: FastifyRequest, res: FastifyReply) {
+    if (!kubernetes.url) return res.status(501).send({ error: 'Not connected' })
+    try {
+        return await Promise.race([getMonitors(), tooSlow()])
+    } catch (error) {
+        req.log.error(error)
+        return res.status(502).send({ error: 'The source did not answer' })
+    }
+}
+
 export async function postBackup(req: Post, res: FastifyReply) {
     if (!kubernetes.url) return res.status(501).send({ error: 'Not connected' })
     try {

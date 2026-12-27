@@ -9,6 +9,7 @@ const MAX_PAGES = 40
 const MAX_LINKS = 300
 
 const history = new Map<string, (number | null)[]>()
+let running: Promise<void> | null = null
 
 async function ping(host: string) {
     const start = performance.now()
@@ -31,14 +32,21 @@ async function checkAll() {
     )
 }
 
+function check() {
+    running ??= checkAll().finally(() => {
+        running = null
+    })
+    return running
+}
+
 export function startChecks(onError: (error: unknown) => void) {
-    const run = () => checkAll().catch(onError)
+    const run = () => check().catch(onError)
     run()
     setInterval(run, EVERY)
 }
 
 export async function getMonitors() {
-    if (!history.size) await checkAll()
+    if (!history.size) await check()
     return [...history].map(([host, results]) => {
         const answered = results.filter((time) => time !== null)
         return {

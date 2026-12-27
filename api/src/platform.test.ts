@@ -174,6 +174,21 @@ test('only TekKom through QueenBee gets in', async () => {
     expect((await get('servers', tekkom)).status).toBe(200)
 })
 
+test('the status of public hosts needs no token', async () => {
+    const status = () => app.inject({ url: '/api/status' })
+    const failed = await status()
+    expect([failed.statusCode, failed.json()]).toEqual([502, { error: 'The source did not answer' }])
+    answers['/apis/networking.k8s.io/v1/ingresses'] = {
+        items: [
+            { metadata: {}, spec: { ingressClassName: 'public', rules: [{ host: 'localhost:1' }] } },
+            { metadata: {}, spec: { ingressClassName: 'internal', rules: [{ host: 'localhost:2' }] } }
+        ]
+    }
+    const [first, second] = await Promise.all([status(), status()])
+    expect(first.json()).toEqual([{ id: 'localhost:1', name: 'localhost:1', state: 'down', uptime: 0, time: 0, history: [null] }])
+    expect(second.json()).toEqual(first.json())
+})
+
 test('a missing source and a broken source are told apart', async () => {
     expect((await get('leaks', tekkom)).status).toBe(501)
     expect((await get('constructor', tekkom)).status).toBe(501)
