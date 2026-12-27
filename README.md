@@ -17,7 +17,7 @@
 
 ---
 
-BeeKeeper collects data about our servers for the Platform pages in QueenBee. It holds the keys to SigNoz, Proxmox, the cluster, Authentik and GitHub, so QueenBee never sees them. It only reads, except that it can start a database backup.
+BeeKeeper collects data about our servers for the Platform pages in QueenBee. It holds the keys to SigNoz, the cluster, Authentik and GitHub, so QueenBee never sees them. It only reads, except that it can start a database backup.
 
 ## Endpoints
 
@@ -57,9 +57,6 @@ All variables go in the root `.env` file.
 | `QUEENBEE_CLIENT_ID` |            | Same value as `AUTHENTIK_CLIENT_ID` in QueenBee    |
 | `SIGNOZ_URL`       |              | SigNoz without the login page in front             |
 | `SIGNOZ_API_KEY`   |              | Key of a SigNoz service account with the role Viewer |
-| `PROXMOX_URL`      |              | For example `https://10.10.0.12:8006`              |
-| `PROXMOX_TOKEN`    |              | `user@realm!name=secret`, role `PVEAuditor` on `/` |
-| `PROXMOX_CA`       |              | Path to the Proxmox root certificate               |
 | `KUBERNETES_URL`   |              | Kubernetes API, or a local `kubectl proxy`         |
 | `KUBERNETES_CA`    |              | Path to the cluster certificate, not needed locally |
 | `AUTHENTIK_READ_TOKEN` |          | Authentik token that can view users, tokens, devices and events |

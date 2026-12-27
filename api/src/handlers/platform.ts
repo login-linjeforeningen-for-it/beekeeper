@@ -14,7 +14,7 @@ import {
     getVersions,
     startBackup
 } from '../sources/kubernetes.ts'
-import { getDisks, getServers, getStorage } from '../sources/proxmox.ts'
+import { getServers, getStorage } from '../sources/proxmox.ts'
 import { getAlerts, getLogs, getTraffic, type TrafficQuery } from '../sources/signoz.ts'
 
 type Get = FastifyRequest<{ Params: { kind: string }; Querystring: TrafficQuery }>
@@ -22,11 +22,10 @@ type Post = FastifyRequest<{ Params: { id: string } }>
 
 const MAX_WAIT = 4500
 
-const { signoz, proxmox, kubernetes, authentik, github } = config
+const { signoz, kubernetes, authentik, github } = config
 const sources: Record<string, (query: TrafficQuery) => Promise<unknown>> = {
     links: getLinks,
-    ...(signoz.url && signoz.key && { alerts: getAlerts, logs: getLogs, traffic: getTraffic }),
-    ...(proxmox.url && proxmox.token && { servers: getServers, disks: getDisks, storage: getStorage }),
+    ...(signoz.url && signoz.key && { alerts: getAlerts, logs: getLogs, traffic: getTraffic, servers: getServers, storage: getStorage }),
     ...(kubernetes.url && {
         monitors: getMonitors,
         databases: getDatabases,

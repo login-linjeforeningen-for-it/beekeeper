@@ -47,7 +47,11 @@ type Metrics = { containers: { name: string; usage: { memory: string } }[] }
 
 const TOKEN = '/var/run/secrets/kubernetes.io/serviceaccount/token'
 const DAY = 24 * 60 * 60 * 1000
-const EXPECTED_PORTS = [80, 443]
+const EXPECTED_PORTS: Record<string, string> = {
+    'traefik 80': 'Our websites',
+    'traefik 443': 'Our websites',
+    'signoz 4318': 'Takes in numbers from Proxmox'
+}
 const CNPG = '/apis/postgresql.cnpg.io/v1'
 
 async function request(body?: object) {
@@ -264,11 +268,11 @@ export async function getOpen() {
         .filter(({ spec }) => ['LoadBalancer', 'NodePort'].includes(spec.type))
         .flatMap(({ metadata: { name, namespace }, spec }) =>
             spec.ports.map(({ port, protocol }) => {
-                const expected = namespace === 'traefik' && EXPECTED_PORTS.includes(port)
+                const expected = EXPECTED_PORTS[`${namespace} ${port}`]
                 return {
                     id: `${name}-${port}-${protocol}`,
                     title: `Port ${port} on ${name}`,
-                    text: expected ? 'Our websites' : 'Not on the list of what should be open',
+                    text: expected ?? 'Not on the list of what should be open',
                     state: expected ? 'good' : 'bad',
                     value: expected ? 'Expected' : 'Check it'
                 }

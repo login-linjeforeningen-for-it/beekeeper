@@ -112,12 +112,7 @@ export async function getLogs() {
 type Cell = string | number
 export type TrafficQuery = { period?: string; app?: string; only?: string }
 
-async function runSql(hours: number, select: string, rest: string) {
-    const end = Date.now()
-    const start = end - hours * HOUR
-    const query = `SELECT ${select} FROM signoz_logs.distributed_logs_v2
-        WHERE timestamp >= ${start}000000 AND ts_bucket_start >= ${Math.floor(start / 1000) - 1800}
-        AND body LIKE '%"RequestMethod"%' AND JSONExtractString(body, 'ServiceName') != '' ${rest}`
+export async function runSql(start: number, end: number, query: string) {
     const result = await signoz<{ data: { data: { results: { data: Cell[][] | null }[] } } }>('/api/v5/query_range', {
         start,
         end,
@@ -127,20 +122,29 @@ async function runSql(hours: number, select: string, rest: string) {
     return result.data.data.results[0]?.data ?? []
 }
 
+function queryRequests(hours: number, select: string, rest: string) {
+    const end = Date.now()
+    const start = end - hours * HOUR
+    const query = `SELECT ${select} FROM signoz_logs.distributed_logs_v2
+        WHERE timestamp >= ${start}000000 AND ts_bucket_start >= ${Math.floor(start / 1000) - 1800}
+        AND body LIKE '%"RequestMethod"%' AND JSONExtractString(body, 'ServiceName') != '' ${rest}`
+    return runSql(start, end, query)
+}
+
 const SITE = "trimRight(lower(JSONExtractString(body, 'RequestHost')), '.')"
 const BOT_PATHS = String.raw`(/\.[a-vx-z]|\.(php|ya?ml|json|env|map)$|/(env|config)\.js$)`
 
 const loadTraffic = (hours: number) =>
     cached(2, () =>
         Promise.all([
-            runSql(
+            queryRequests(
                 hours,
                 `toString(toUnixTimestamp(toStartOfHour(fromUnixTimestamp64Nano(timestamp)))) AS hour, ${SITE} AS host,
                 count() AS requests, countIf(JSONExtractInt(body, 'DownstreamStatus') >= 500) AS errors,
                 countIf(JSONExtractInt(body, 'Duration') > 1000000000) AS slow, sum(JSONExtractInt(body, 'Duration')) / 1000000 AS time`,
                 'GROUP BY hour, host'
             ),
-            runSql(
+            queryRequests(
                 hours,
                 `${SITE} AS host, cutQueryString(JSONExtractString(body, 'RequestPath')) AS path, count() AS requests`,
                 `AND JSONExtractInt(body, 'DownstreamStatus') = 404 AND NOT match(path, '${BOT_PATHS.replaceAll('\\', '\\\\')}') GROUP BY host, path ORDER BY requests DESC LIMIT 5 BY host`

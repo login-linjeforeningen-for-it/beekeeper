@@ -4,6 +4,28 @@ import Fastify from 'fastify'
 const token = (aud: string, user: string) => `x.${Buffer.from(JSON.stringify({ aud, user })).toString('base64url')}.x`
 const tekkom = token('queenbee', 'tekkom')
 
+const now = Date.now()
+const numbers: Record<string, [string, string, string, number, number][]> = {
+    node: [
+        ['pve1', 'pve1', 'proxmox_node_uptime', 0, 0],
+        ['pve2', 'pve2', 'proxmox_node_uptime', 60, now],
+        ['pve2', 'pve2', 'proxmox_node_cpustat_cpu', 0.41, now],
+        ['pve2', 'pve2', 'proxmox_node_blockstat_used', 3, now],
+        ['pve2', 'pve2', 'proxmox_node_blockstat_blocks', 4, now]
+    ],
+    vm: [
+        ['pve1', 'wings', 'proxmox_vm_uptime', 0, 0],
+        ['pve2', 'edge', 'proxmox_vm_uptime', 60, now],
+        ['pve2', 'deleted', 'proxmox_vm_uptime', 0, 0]
+    ],
+    storage: ['pve1', 'pve2'].flatMap((node): [string, string, string, number, number][] => [
+        [node, 'nas', 'proxmox_storage_shared', 1, now],
+        [node, 'nas', 'proxmox_storage_active', 1, now],
+        [node, 'nas', 'proxmox_storage_used', 90, now],
+        [node, 'nas', 'proxmox_storage_total', 100, now]
+    ])
+}
+
 const answers: Record<string, unknown> = {
     '/api/v1/alerts': {
         data: [
@@ -39,13 +61,6 @@ const answers: Record<string, unknown> = {
                 ]
             }
         }
-    },
-    '/api2/json/cluster/resources': {
-        data: [
-            { id: 'qemu/1', type: 'qemu', node: 'pve2', name: 'edge', status: 'stopped', uptime: 0 },
-            { id: 'qemu/2', type: 'qemu', node: 'pve2', name: 'base', template: 1 },
-            { id: 'node/pve2', type: 'node', node: 'pve2', status: 'online', cpu: 0.41, mem: 1, maxmem: 2, disk: 3, maxdisk: 4, uptime: 60 }
-        ]
     },
     '/apis/postgresql.cnpg.io/v1/clusters': {
         items: [{ metadata: { name: 'wiki-db', namespace: 'wiki' }, status: { currentPrimary: 'wiki-db-1' } }]
@@ -98,8 +113,7 @@ const answers: Record<string, unknown> = {
                 ]
             }
         }))
-    },
-    '/api2/json/nodes': { data: [{ node: 'pve2', status: 'online' }] }
+    }
 }
 
 const started: [string, unknown][] = []
@@ -110,6 +124,13 @@ const fake = Bun.serve({
         if (request.method === 'POST' && pathname.endsWith('/backups')) {
             started.push([pathname, await request.json()])
             return Response.json({})
+        }
+        if (pathname === '/api/v5/query_range') {
+            const type = (await request.text())
+                .match(/proxmox_([a-z]+)_uptime|proxmox_(storage)_/)
+                ?.slice(1)
+                .find(Boolean)
+            if (type) return Response.json({ data: { data: { results: [{ data: numbers[type] }] } } })
         }
         if (pathname.endsWith('/proxy/metrics')) {
             return new Response(
@@ -133,8 +154,6 @@ Object.assign(process.env, {
     QUEENBEE_CLIENT_ID: 'queenbee',
     SIGNOZ_URL: url,
     SIGNOZ_API_KEY: 'test',
-    PROXMOX_URL: url,
-    PROXMOX_TOKEN: 'test',
     KUBERNETES_URL: url,
     AUTHENTIK_READ_TOKEN: 'test'
 })
@@ -158,16 +177,24 @@ test('only TekKom through QueenBee gets in', async () => {
 test('a missing source and a broken source are told apart', async () => {
     expect((await get('leaks', tekkom)).status).toBe(501)
     expect((await get('constructor', tekkom)).status).toBe(501)
-    expect((await get('disks', tekkom)).status).toBe(502)
+    expect((await get('versions', tekkom)).status).toBe(502)
 })
 
-test('servers skip templates and leave out unknown numbers', async () => {
-    const { body } = await get('servers', tekkom)
-    expect(body.map(({ name, up, cpu, disk }: Record<string, unknown>) => [name, up, cpu, disk])).toEqual([
+test('servers and storage come from the numbers Proxmox sends', async () => {
+    const servers = (await get('servers', tekkom)).body
+    expect(servers.map(({ name, up, cpu, disk }: Record<string, unknown>) => [name, up, cpu, disk])).toEqual([
+        ['pve1', false, 0, 0],
         ['pve2', true, 41, 75],
-        ['edge', false, 0, null]
+        ['edge', true, 0, null],
+        ['wings', false, 0, null]
     ])
-    expect(body[1].since).toBeNull()
+    expect(servers[0].since).toBeNull()
+
+    const storage = (await get('storage', tekkom)).body
+    expect(storage.map(({ title, state, percent }: Record<string, unknown>) => [title, state, percent])).toEqual([['nas', 'bad', 90]])
+
+    for (const rows of Object.values(numbers)) for (const row of rows) row[4] = 0
+    expect((await get('servers', tekkom)).status).toBe(502)
 })
 
 test('alerts and logs are translated', async () => {

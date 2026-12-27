@@ -1,101 +1,105 @@
 import config from '#constants'
-import getJson from '#utils/getJson.ts'
 import { getNodeMemory } from './kubernetes.ts'
+import { runSql } from './signoz.ts'
 
-type Resource = {
-    id: string
-    type: string
-    node: string
-    name?: string
-    status?: string
-    template?: number
-    cpu?: number
-    mem?: number
-    maxmem?: number
-    disk?: number
-    maxdisk?: number
-    uptime?: number
-    storage?: string
-    shared?: number
-}
-
-type Disk = { devpath: string; model?: string; health?: string; wearout?: number | string }
+type Thing = { node: string; name: string; fresh: boolean; values: Record<string, number> }
 
 const FULL = 80
-const WORN = 80
+const MINUTE = 60 * 1000
+const FRESH = 3 * MINUTE
+const REMEMBER = 7 * 24 * 60 * MINUTE
+const NAMES = { node: 'node', vm: 'name', storage: 'storage' }
+const METRICS = {
+    node: ['uptime', 'cpustat_cpu', 'memory_memtotal', 'memory_memused', 'blockstat_blocks', 'blockstat_used'],
+    vm: ['uptime', 'cpu', 'mem', 'maxmem'],
+    storage: ['active', 'shared', 'used', 'total']
+}
 
-async function proxmox<T>(path: string) {
-    const { data } = await getJson<{ data: T }>(`${config.proxmox.url}/api2/json${path}`, {
-        headers: { Authorization: `PVEAPIToken=${config.proxmox.token}` },
-        ca: config.proxmox.ca
-    })
-    return data
+async function getThings(type: keyof typeof METRICS) {
+    const end = Date.now()
+    const prefix = `proxmox_${type}_`
+    const metrics = METRICS[type].map((name) => `'${prefix}${name}'`).join()
+    const rows = await runSql(
+        end - REMEMBER,
+        end,
+        `SELECT series.node AS node, series.name AS name, series.metric_name AS metric,
+            argMax(samples.value, samples.unix_milli) AS value, max(samples.unix_milli) AS last
+        FROM (
+            SELECT DISTINCT metric_name, fingerprint, JSONExtractString(labels, 'node') AS node, JSONExtractString(labels, '${NAMES[type]}') AS name
+            FROM signoz_metrics.distributed_time_series_v4_1day WHERE metric_name IN (${metrics}) AND unix_milli >= ${end - REMEMBER}
+        ) AS series
+        LEFT JOIN (
+            SELECT fingerprint, value, unix_milli FROM signoz_metrics.distributed_samples_v4
+            WHERE metric_name IN (${metrics}) AND unix_milli >= ${end - FRESH}
+        ) AS samples ON series.fingerprint = samples.fingerprint
+        GROUP BY node, name, metric`
+    )
+    const things = new Map<string, Thing>()
+    for (const [node, name, metric, value, last] of rows) {
+        const key = `${node}/${name}`
+        const thing = things.get(key) ?? { node: String(node), name: String(name), fresh: false, values: {} }
+        thing.fresh ||= Number(last) > 0
+        thing.values[String(metric).slice(prefix.length)] = Number(value)
+        things.set(key, thing)
+    }
+    const found = [...things.values()]
+    if (!found.some(({ fresh }) => fresh)) throw new Error('Proxmox has not sent any numbers lately')
+    return found
 }
 
 const percent = (used = 0, total = 0) => (total ? Math.round((used / total) * 100) : 0)
 const size = (bytes = 0) => (bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`)
+const since = (uptime?: number) => (uptime ? new Date(Date.now() - uptime * 1000).toISOString() : null)
+const byName = (a: Thing, b: Thing) => a.name.localeCompare(b.name)
 
 export async function getServers() {
-    const [resources, nodeMemory] = await Promise.all([
-        proxmox<Resource[]>('/cluster/resources'),
+    const [nodes, machines, nodeMemory] = await Promise.all([
+        getThings('node'),
+        getThings('vm'),
         config.kubernetes.url ? getNodeMemory().catch(() => null) : null
     ])
-    return resources
-        .filter(({ type, template }) => type === 'node' || (type === 'qemu' && !template))
-        .sort((a, b) => a.type.localeCompare(b.type) || (a.name ?? a.node).localeCompare(b.name ?? b.node))
-        .map(({ id, type, node, name, status, cpu = 0, mem, maxmem, disk, maxdisk, uptime }) => ({
-            id,
-            name: name ?? node,
-            use: type === 'node' ? 'Proxmox server' : `Virtual machine on ${node}`,
-            up: status === 'online' || status === 'running',
-            cpu: Math.round(cpu * 100),
-            memory: nodeMemory?.get(name ?? node) ?? percent(mem, maxmem),
-            disk: type === 'node' ? percent(disk, maxdisk) : null,
-            since: uptime ? new Date(Date.now() - uptime * 1000).toISOString() : null
-        }))
+    const online = new Set(nodes.filter(({ fresh }) => fresh).map(({ name }) => name))
+    return [
+        ...nodes.sort(byName).map(({ name, fresh, values }) => ({
+            id: `node/${name}`,
+            name,
+            use: 'Proxmox server',
+            up: fresh,
+            cpu: Math.round((values.cpustat_cpu ?? 0) * 100),
+            memory: percent(values.memory_memused, values.memory_memtotal),
+            disk: percent(values.blockstat_used, values.blockstat_blocks),
+            since: since(values.uptime)
+        })),
+        ...machines
+            .filter(({ node, fresh }) => fresh || !online.has(node))
+            .sort(byName)
+            .map(({ node, name, values }) => ({
+                id: `${node}/${name}`,
+                name,
+                use: `Virtual machine on ${node}`,
+                up: values.uptime > 0,
+                cpu: Math.round((values.cpu ?? 0) * 100),
+                memory: nodeMemory?.get(name) ?? percent(values.mem, values.maxmem),
+                disk: null,
+                since: since(values.uptime)
+            }))
+    ]
 }
 
 export async function getStorage() {
-    const resources = await proxmox<Resource[]>('/cluster/resources?type=storage')
     const seen = new Set<string>()
-    return resources
-        .filter(({ storage = '', shared }) => !shared || (!seen.has(storage) && seen.add(storage)))
-        .map(({ id, node, storage, shared, status, disk, maxdisk }) => {
-            const used = percent(disk, maxdisk)
-            const available = status === 'available'
+    return (await getThings('storage'))
+        .filter(({ name, fresh, values }) => fresh && (!values.shared || (!seen.has(name) && seen.add(name))))
+        .map(({ node, name, values: { shared, active, used, total } }) => {
+            const filled = percent(used, total)
             return {
-                id,
-                title: storage,
-                text: `${shared ? 'Shared by all servers' : `On ${node}`}${available ? '' : ', does not answer'}`,
-                state: !available || used >= FULL ? 'bad' : 'good',
-                value: `${size(disk)} of ${size(maxdisk)}`,
-                percent: used
+                id: `${node}/${name}`,
+                title: name,
+                text: `${shared ? 'Shared by all servers' : `On ${node}`}${active ? '' : ', does not answer'}`,
+                state: !active || filled >= FULL ? 'bad' : 'good',
+                value: `${size(used)} of ${size(total)}`,
+                percent: filled
             }
         })
         .sort((a, b) => b.percent - a.percent)
-}
-
-function toRow(node: string, { devpath, model, health = 'UNKNOWN', wearout }: Disk) {
-    const healthy = ['PASSED', 'OK'].includes(health)
-    const worn = typeof wearout === 'number' ? 100 - wearout : null
-    const problem = health === 'UNKNOWN' ? 'Its health cannot be read' : 'Failing. Replace it.'
-    return {
-        id: `${node}${devpath}`,
-        title: `${node}, ${devpath.replace('/dev/', '')}`,
-        text: [model, healthy ? 'No errors' : problem].filter(Boolean).join('. '),
-        state: healthy ? (worn !== null && worn >= WORN ? 'warning' : 'good') : health === 'UNKNOWN' ? 'warning' : 'bad',
-        ...(worn !== null && { value: `${worn} % worn` })
-    }
-}
-
-export async function getDisks() {
-    const nodes = await proxmox<{ node: string; status: string }[]>('/nodes')
-    const rows = await Promise.all(
-        nodes.map(async ({ node, status }) => {
-            if (status !== 'online')
-                return [{ id: node, title: node, text: 'The server is off, so its disks cannot be read', state: 'warning' }]
-            return (await proxmox<Disk[]>(`/nodes/${node}/disks/list`)).map((disk) => toRow(node, disk))
-        })
-    )
-    return rows.flat()
 }
