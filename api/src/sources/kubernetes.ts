@@ -84,7 +84,7 @@ async function getDatabaseMetrics(namespace: string, pod?: string) {
     const response = await fetch(`${config.kubernetes.url}/api/v1/namespaces/${namespace}/pods/${pod}:9187/proxy/metrics`, {
         headers: (await request()).headers,
         tls: config.kubernetes.ca ? { ca: Bun.file(config.kubernetes.ca) } : undefined,
-        signal: AbortSignal.timeout(4000)
+        signal: AbortSignal.timeout(3000)
     })
     if (!response.ok) throw new Error(`The metrics of ${pod} answered ${response.status}`)
     return response.text()
@@ -94,15 +94,18 @@ export async function getDatabases() {
     const [clusters, backups] = await Promise.all([list<Cluster>(`${CNPG}/clusters`), list<Backup>(`${CNPG}/backups`)])
     return Promise.all(
         clusters.map(async ({ metadata: { name, namespace }, status }) => {
-            const metrics = await getDatabaseMetrics(namespace, status?.currentPrimary)
+            const metrics = await getDatabaseMetrics(namespace, status?.currentPrimary).catch((error) => {
+                console.error(error)
+                return null
+            })
             const own = backups.filter(({ metadata, spec }) => metadata.namespace === namespace && spec.cluster.name === name)
             const finished = own.flatMap(({ status }) => (status?.phase === 'completed' && status.stoppedAt) || []).sort()
             return {
                 id: name,
                 name: name.replace(/-db$/, ''),
-                size: size(sumMetric(metrics, /^cnpg_pg_database_size_bytes\{/)),
-                connections: sumMetric(metrics, /^cnpg_backends_total\{/),
-                maxConnections: sumMetric(metrics, /^cnpg_pg_settings_setting\{name="max_connections"/),
+                size: metrics === null ? null : size(sumMetric(metrics, /^cnpg_pg_database_size_bytes\{/)),
+                connections: metrics === null ? null : sumMetric(metrics, /^cnpg_backends_total\{/),
+                maxConnections: metrics === null ? null : sumMetric(metrics, /^cnpg_pg_settings_setting\{name="max_connections"/),
                 lastBackup: finished.at(-1) ?? null,
                 lastTest: null,
                 running: own.some(({ status }) => ['pending', 'started', 'running'].includes(status?.phase ?? 'pending'))
